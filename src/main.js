@@ -106,14 +106,15 @@ let workerRestartCount = 0;
 const MAX_WORKER_RESTARTS = 2;
 let pendingClassification = null;
 
-let latestRequestId = 0;
-let pendingExport = null;
+let lastIssuedRequestId = 0;
+let latestRequestId = 0;   // latest classify or preview request; older responses are dropped
+let pendingExport = null;  // { requestId, resolve, reject }
 let pendingExportTimeout = null;
 let exportAbortController = null;
 const EXPORT_CANCELLED = 'Export cancelled';
 
 function nextRequestId() {
-  return ++latestRequestId;
+  return ++lastIssuedRequestId;
 }
 
 function initWorker() {
@@ -225,14 +226,16 @@ function handleWorkerMessage(e) {
       setState({ isRendering: false });
       return;
     }
-    if (msg.requestId !== latestRequestId) return;
 
-    if (pendingExport) {
+    // Match exports by id: a preview render can finish while an export is waiting, and it is
+    // only half resolution.
+    if (pendingExport?.requestId === msg.requestId) {
       const { resolve } = pendingExport;
       pendingExport = null;
       resolve({ pixelData: msg.pixelData, width: msg.width, height: msg.height });
       return;
     }
+    if (msg.requestId !== latestRequestId) return;
 
     setState({
       previewPixelData: msg.pixelData,
@@ -274,6 +277,7 @@ function requestClassification(pixelData, width, height) {
   pendingClassification = { pixelData, width, height };
   
   const rid = nextRequestId();
+  latestRequestId = rid;
   const transferred = new Uint8ClampedArray(pixelData.buffer.slice(0));
   
   try {
@@ -522,6 +526,7 @@ function requestRender(isExport) {
   if (!appState.sourcePixelData || !appState.classificationMask) return;
 
   const rid = nextRequestId();
+  latestRequestId = rid;
   setState({ isRendering: true });
 
   const sliders   = buildSliders();
@@ -596,7 +601,7 @@ async function handleExport() {
   let result;
   try {
     result = await new Promise((resolve, reject) => {
-      pendingExport = { resolve, reject };
+      pendingExport = { requestId: rid, resolve, reject };
       
       try {
         worker.postMessage(

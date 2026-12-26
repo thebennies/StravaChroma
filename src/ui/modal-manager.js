@@ -67,11 +67,12 @@ export function closeActiveModal() {
   if (!activeModalId) return;
   
   const modal = modals.get(activeModalId);
+  // Clear first: a modal's onClose may call back into this function.
+  activeModalId = null;
   if (modal && modal.onClose) {
     modal.onClose();
   }
-  
-  activeModalId = null;
+
   document.body.style.overflow = '';
 
   // Remove the global listener whenever no modal is active.

@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- Closing a sample image on the landing page no longer crashes the app
+- Changing colors while an export is running no longer saves a half-resolution image
+- The bundled Inter font now loads on devices that don't have Inter installed
+
 ---
 
 ## [2026.04.2] — 2026-04-18
