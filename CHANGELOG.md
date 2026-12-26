@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Fixed
+- Images of activities without a route: the icon takes the Map color, also when it is white, and values and labels are told apart
 - Closing a sample image on the landing page no longer crashes the app
 - Changing colors while an export is running no longer saves a half-resolution image
 - The bundled Inter font now loads on devices that don't have Inter installed
