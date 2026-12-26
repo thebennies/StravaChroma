@@ -10,6 +10,16 @@ import { makeUnionFind } from './union-find.js';
 // Components smaller than this are noise (JPEG artifacts, single pixels).
 const MIN_COMPONENT_PIXELS = 10;
 
+// How much taller than all text a white icon has to be. A slash is the tallest character, at 1.3
+// times the digits next to it. Strava's shoe is at least 1.6 times as tall as that slash.
+const ICON_TO_TEXT = 1.45;
+
+// Labels differ by less than this in height, for example when one has a descender.
+const LABEL_SPREAD = 1.25;
+
+// Values are at least this much taller than labels.
+const VALUE_TO_LABEL = 1.5;
+
 export function classify(pixelData, width, height) {
   const numPixels = width * height;
   const mask = new Uint8Array(numPixels);
@@ -24,6 +34,7 @@ export function classify(pixelData, width, height) {
   // - high saturation                 → MASK_MAP (route)
   // - low saturation, visible         → text (marked MASK_PENDING, split later)
   const uf = makeUnionFind(numPixels);
+  let mapPixels = 0;
 
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -40,6 +51,7 @@ export function classify(pixelData, width, height) {
 
       if (s >= TEXT_SATURATION_MAX) {
         mask[i] = MASK_MAP;
+        mapPixels++;
       } else {
         mask[i] = MASK_PENDING;
         uf.init(i);
@@ -83,6 +95,31 @@ export function classify(pixelData, width, height) {
   const validRoots = new Set();
   for (const [root, size] of compSize) {
     if (size >= MIN_COMPONENT_PIXELS) validRoots.add(root);
+  }
+
+  // ── White icon ──────────────────────────────────────────────────────────────
+  // Activities without a route show an icon, which can be white like the text. It is then the one
+  // component much taller than all others outside it, and counts as the map. It is left out of the
+  // steps below, because its height would make all text look short.
+  const iconRoots = new Set();
+  if (mapPixels < MIN_COMPONENT_PIXELS && validRoots.size > 0) {
+    const height = (root) => compMaxY.get(root) - compMinY.get(root) + 1;
+    let icon;
+    for (const root of validRoots) {
+      if (icon === undefined || height(root) > height(icon)) { icon = root; }
+    }
+    let tallestText = 0;
+    for (const root of validRoots) {
+      const isInside = compMinX.get(root) >= compMinX.get(icon) && compMaxX.get(root) <= compMaxX.get(icon)
+        && compMinY.get(root) >= compMinY.get(icon) && compMaxY.get(root) <= compMaxY.get(icon);
+      if (isInside) {
+        iconRoots.add(root);
+      } else {
+        tallestText = Math.max(tallestText, height(root));
+      }
+    }
+    if (tallestText === 0 || height(icon) < ICON_TO_TEXT * tallestText) { iconRoots.clear(); }
+    for (const root of iconRoots) { validRoots.delete(root); }
   }
 
   // ── Proximity-based merging ─────────────────────────────────────────────────
@@ -148,15 +185,22 @@ export function classify(pixelData, width, height) {
 
   // ── Pass 3: split components by height — tall = DATA, short = LABEL ────────
   let maxH = 0;
-  for (const h of mergedHeights) if (h > maxH) maxH = h;
+  let minH = Infinity;
+  for (const h of mergedHeights) {
+    maxH = Math.max(maxH, h);
+    minH = Math.min(minH, h);
+  }
 
   const heightThreshold = maxH > 0 ? otsuThresholdInt(mergedHeights, maxH) : 0;
+
+  // The threshold can be the height of a label itself, which would make that label data.
+  const maxLabelH = maxH >= VALUE_TO_LABEL * minH ? LABEL_SPREAD * minH : 0;
 
   // Build root → DATA/LABEL lookup using merged group heights
   const compClass = new Map();
   for (const root of validRoots) {
     const h = rootToMergedHeight.get(root) ?? (compMaxY.get(root) - compMinY.get(root) + 1);
-    compClass.set(root, h >= heightThreshold ? MASK_DATA : MASK_LABEL);
+    compClass.set(root, h >= heightThreshold && h > maxLabelH ? MASK_DATA : MASK_LABEL);
   }
 
   // Mark each component
@@ -166,7 +210,7 @@ export function classify(pixelData, width, height) {
       rootToLabel.set(root, MASK_TRANSPARENT);
       continue;
     }
-    rootToLabel.set(root, compClass.get(root) ?? MASK_LABEL);
+    rootToLabel.set(root, iconRoots.has(root) ? MASK_MAP : compClass.get(root) ?? MASK_LABEL);
   }
 
   // Finalize mask: replace MASK_PENDING with actual labels
